@@ -35,6 +35,42 @@ doc_events = {
     "Contact": {
         "after_insert": "custom_crm_sync.api.notify.on_change",
         "on_update": "custom_crm_sync.api.notify.on_change"
+    },
+    "Quotation": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
+    },
+    "Sales Order": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
+    },
+    "Customer Inquiry": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
+    },
+    "Delivery Note": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
+    },
+    "Payment Entry": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
+    },
+    "Payment Routing": {
+        "after_insert": "custom_crm_sync.api.notify.on_change",
+        "on_update": "custom_crm_sync.api.notify.on_change",
+        "on_submit": "custom_crm_sync.api.notify.on_change",
+        "on_cancel": "custom_crm_sync.api.notify.on_change"
     }
 }
 

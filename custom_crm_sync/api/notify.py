@@ -40,6 +40,44 @@ def _normalize_delivery_mode(raw_mode):
     return "instant"
 
 
+DOCTYPE_EVENT_KEY = {
+    "CRM Deal": "deal_updates",
+    "CRM Lead": "leads",
+    "CRM Task": "tasks",
+    "Quotation": "quotations",
+    "Sales Order": "sales_orders",
+    "Customer Inquiry": "customer_inquiries",
+    "Delivery Note": "delivery_notes",
+    "Payment Entry": "payment_entries",
+    "Payment Routing": "payment_entries",
+    "CRM Organization": "other_records",
+    "Contact": "other_records",
+}
+
+
+def _event_key_for_doctype(doctype):
+    return DOCTYPE_EVENT_KEY.get(doctype, "other_records")
+
+
+def _is_notification_dedupe_hit(doctype, docname, method, actor_user, event_signature=""):
+    """Prevent duplicate mails when the same event fires twice in a short window."""
+    try:
+        cache = frappe.cache()
+        key = "crm_notify_dedupe:{0}:{1}:{2}:{3}:{4}".format(
+            frappe.local.site or "site",
+            doctype,
+            docname,
+            method or "",
+            event_signature or actor_user or "",
+        )
+        if cache.get_value(key):
+            return True
+        cache.set_value(key, "1", expires_in_sec=120)
+    except Exception:
+        return False
+    return False
+
+
 def _normalize_scheduled_time(raw_time):
     raw_str = str(raw_time or "09:00").strip()
     if ":" in raw_str:
@@ -102,6 +140,9 @@ def get_notification_settings():
             "tasks": int(u.tasks) if getattr(u, "tasks", None) is not None else 1,
             "quotations": int(u.quotations) if getattr(u, "quotations", None) is not None else 1,
             "sales_orders": int(u.sales_orders) if getattr(u, "sales_orders", None) is not None else 1,
+            "customer_inquiries": int(u.customer_inquiries) if getattr(u, "customer_inquiries", None) is not None else 1,
+            "delivery_notes": int(u.delivery_notes) if getattr(u, "delivery_notes", None) is not None else 1,
+            "payment_entries": int(u.payment_entries) if getattr(u, "payment_entries", None) is not None else 1,
             "other_records": int(u.other_records) if getattr(u, "other_records", None) is not None else 1,
             "notify_own_actions": int(u.notify_own_actions) if getattr(u, "notify_own_actions", None) is not None else 0,
             "last_dispatched": str(getattr(u, "last_dispatched", None) or ""),
@@ -239,6 +280,9 @@ def _get_default_user_settings_dict(user):
         "tasks": 1,
         "quotations": 1,
         "sales_orders": 1,
+        "customer_inquiries": 1,
+        "delivery_notes": 1,
+        "payment_entries": 1,
         "other_records": 1,
         "notify_own_actions": 0,
     }
@@ -296,6 +340,9 @@ def get_user_notification_settings(user=None):
             "tasks": int(row.tasks) if getattr(row, "tasks", None) is not None else 1,
             "quotations": int(row.quotations) if getattr(row, "quotations", None) is not None else 1,
             "sales_orders": int(row.sales_orders) if getattr(row, "sales_orders", None) is not None else 1,
+            "customer_inquiries": int(row.customer_inquiries) if getattr(row, "customer_inquiries", None) is not None else 1,
+            "delivery_notes": int(row.delivery_notes) if getattr(row, "delivery_notes", None) is not None else 1,
+            "payment_entries": int(row.payment_entries) if getattr(row, "payment_entries", None) is not None else 1,
             "other_records": int(row.other_records) if getattr(row, "other_records", None) is not None else 1,
             "notify_own_actions": int(row.notify_own_actions) if getattr(row, "notify_own_actions", None) is not None else 0,
         }
@@ -367,8 +414,25 @@ def save_user_notification_settings(payload=None):
         except (ValueError, TypeError):
             matched_row.interval_minutes = 60
 
-    for evt in ["deal_stage_change", "deal_updates", "leads", "tasks", "quotations", "sales_orders", "other_records", "notify_own_actions"]:
+    for evt in [
+        "deal_stage_change",
+        "deal_updates",
+        "leads",
+        "tasks",
+        "quotations",
+        "sales_orders",
+        "customer_inquiries",
+        "delivery_notes",
+        "payment_entries",
+        "other_records",
+        "notify_own_actions",
+    ]:
         if evt in payload:
+            try:
+                if not frappe.get_meta("CRM User Notification Setting").has_field(evt):
+                    continue
+            except Exception:
+                pass
             setattr(matched_row, evt, 1 if payload.get(evt) else 0)
 
     settings.save(ignore_permissions=True)
@@ -1248,6 +1312,23 @@ def on_change(doc, method=None):
         if not candidates:
             return
 
+        # Avoid duplicate notifications: submit/cancel also trigger on_update.
+        if method == "on_update" and doc.has_value_changed("docstatus"):
+            return
+
+        event_key = _event_key_for_doctype(doctype)
+        action = "Updated"
+        if method == "after_insert":
+            action = "Created"
+        elif method == "on_submit":
+            action = "Submitted"
+        elif method == "on_cancel":
+            action = "Cancelled"
+
+        dedupe_signature = "{0}:{1}:{2}".format(method or "", action, getattr(doc, "modified", ""))
+        if _is_notification_dedupe_hit(doctype, doc.name, method, actor_user, dedupe_signature):
+            return
+
         if doctype == "CRM Deal":
             deal_label = getattr(doc, "organization_name", None) or getattr(doc, "organization", None) or doc.name
             deal_value = getattr(doc, "deal_value", None) or getattr(doc, "annual_revenue", None) or 0
@@ -1379,6 +1460,62 @@ def on_change(doc, method=None):
             )
             dispatch_user_notifications(deliveries, subject, content, doctype, doc.name)
 
+        elif doctype in ["Quotation", "Sales Order", "Customer Inquiry", "Delivery Note", "Payment Entry", "Payment Routing"]:
+            deliveries = evaluate_user_deliveries(candidates, event_key, settings)
+            if not deliveries:
+                return
+
+            # Avoid noisy draft autosaves: only notify meaningful draft updates.
+            if method == "on_update" and getattr(doc, "docstatus", 0) == 0:
+                meaningful = [
+                    "customer",
+                    "customer_name",
+                    "party_name",
+                    "status",
+                    "workflow_state",
+                    "grand_total",
+                    "total",
+                    "net_total",
+                    "rounded_total",
+                    "paid_amount",
+                    "received_amount",
+                    "posting_date",
+                    "transaction_date",
+                    "due_date",
+                    "company",
+                    "naming_series",
+                ]
+                changed = [f for f in meaningful if hasattr(doc, f) and doc.has_value_changed(f)]
+                if not changed:
+                    return
+                details = {doc.meta.get_label(f) or f: getattr(doc, f) for f in changed}
+            else:
+                details = {
+                    "Status": getattr(doc, "status", "") or getattr(doc, "workflow_state", ""),
+                    "Customer": getattr(doc, "customer_name", None) or getattr(doc, "customer", None) or getattr(doc, "party_name", None),
+                    "Amount": getattr(doc, "grand_total", None) or getattr(doc, "rounded_total", None) or getattr(doc, "paid_amount", None) or getattr(doc, "received_amount", None),
+                    "Date": str(getattr(doc, "posting_date", None) or getattr(doc, "transaction_date", None) or ""),
+                }
+                details = {k: v for k, v in details.items() if v not in (None, "", 0)}
+
+            title = (
+                getattr(doc, "customer_name", None)
+                or getattr(doc, "customer", None)
+                or getattr(doc, "party_name", None)
+                or doc.name
+            )
+            subject = f"[AgroCRM Alert] {doctype} \"{title}\" {action} ({doc.name})"
+            content = format_entity_change_html(
+                app_base_url,
+                doctype,
+                doc.name,
+                action,
+                title=title,
+                details=details,
+                modified_by=actor_user,
+            )
+            dispatch_user_notifications(deliveries, subject, content, doctype, doc.name)
+
     except Exception as e:
         frappe.log_error(frappe.get_traceback(), f"Hierarchy notify on_change failed: {str(e)}")
 
@@ -1402,9 +1539,12 @@ def notify_entity(doctype, docname, action, details=None, crm_deal=None, actor_u
         if not candidates:
             return
 
-        event_key = "quotations" if doctype == "Quotation" else ("sales_orders" if doctype == "Sales Order" else "other_records")
+        event_key = _event_key_for_doctype(doctype)
         deliveries = evaluate_user_deliveries(candidates, event_key, settings)
         if not deliveries:
+            return
+
+        if _is_notification_dedupe_hit(doctype, docname, "notify_entity", effective_actor or "", action or ""):
             return
 
         app_base_url = DEFAULT_APP_BASE_URL

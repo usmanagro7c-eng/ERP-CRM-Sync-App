@@ -18,6 +18,9 @@
   "tasks",
   "quotations",
   "sales_orders",
+  "customer_inquiries",
+  "delivery_notes",
+  "payment_entries",
   "other_records",
   "notify_own_actions",
   "last_dispatched"
@@ -103,6 +106,24 @@
    "fieldname": "sales_orders",
    "fieldtype": "Check",
    "label": "Sales Orders"
+  },
+  {
+   "default": "1",
+   "fieldname": "customer_inquiries",
+   "fieldtype": "Check",
+   "label": "Customer Inquiries"
+  },
+  {
+   "default": "1",
+   "fieldname": "delivery_notes",
+   "fieldtype": "Check",
+   "label": "Delivery Notes"
+  },
+  {
+   "default": "1",
+   "fieldname": "payment_entries",
+   "fieldtype": "Check",
+   "label": "Payment Entries / Routings"
   },
   {
    "default": "1",
